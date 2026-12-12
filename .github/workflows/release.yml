@@ -1,0 +1,87 @@
+# Release
+#
+# Builds a compiled binary for each supported platform and attaches
+# them to the GitHub Release for the tag that started the run.
+#
+# How it is used: push a tag such as v1.0.0 and the release is
+# created automatically. Nothing here runs on a normal push to a
+# branch, so day-to-day work is not affected.
+#
+# The five binaries are built in parallel, one per platform, then a
+# second job collects them, writes a checksum file, and creates the
+# release once. Splitting the work this way keeps the release step
+# from running five times, once per platform.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.goos }}-${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ""
+          - goos: linux
+            goarch: arm64
+            ext: ""
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Build the binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o "dist/album-splitter-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
+      - name: Upload the binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: album-splitter-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/album-splitter-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          if-no-files-found: error
+  release:
+    name: Create the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all the binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the checksum file
+        run: |
+          cd dist
+          sha256sum -- * > sha256sums.txt
+          ls -l
+      - name: Create the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
